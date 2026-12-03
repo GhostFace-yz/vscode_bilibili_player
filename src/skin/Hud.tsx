@@ -25,8 +25,7 @@ import {
   Volume,
   X,
 } from '@ricons/tabler';
-import { ChevronRight20Filled } from '@ricons/fluent';
-import { SkipBack, SkipForward } from '@ricons/carbon';
+import { ChevronRight20Filled, SkipBack1024Regular, SkipForward1024Regular } from '@ricons/fluent';
 import { LiveTvFilled, MoreHorizTwotone } from '@ricons/material';
 import { Toaster, toast } from 'sonner';
 import { parseVideoInput } from '../bilibili/parse';
@@ -2864,7 +2863,7 @@ export function Hud({ api, videoHost }: HudProps) {
                         aria-label="快退 10 秒"
                         onClick={() => seekBy(-SEEK_STEP_SECONDS)}
                       >
-                        <SkipBack width={16} height={16} />
+                        <SkipBack1024Regular width={16} height={16} />
                       </button>
                       <Slider
                         className="bp-flex-1"
@@ -2887,7 +2886,7 @@ export function Hud({ api, videoHost }: HudProps) {
                         aria-label="快进 10 秒"
                         onClick={() => seekBy(SEEK_STEP_SECONDS)}
                       >
-                        <SkipForward width={16} height={16} />
+                        <SkipForward1024Regular width={16} height={16} />
                       </button>
                       {info ? (
                         <span className="bp-w-[86px] bp-shrink-0 bp-text-right bp-text-[11px] bp-tabular-nums bili-muted">

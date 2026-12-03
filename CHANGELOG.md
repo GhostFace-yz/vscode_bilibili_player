@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.26
+
+- 快退/快进的图标换成 Fluent 的 `SkipBack1024Regular` / `SkipForward1024Regular`
+  （带「10」的环形箭头，正好对上 10 秒，也省掉 multi-version 的 `@ricons/carbon` 依赖）
+
 ## 0.7.25
 
 - 修复「播放中切清晰度后视频停了，但按钮还显示暂停中，得再点一次」：
