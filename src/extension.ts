@@ -30,6 +30,8 @@ import {
 
 const TOKEN_KEY = 'bilibiliPlayer.apiToken';
 const SKIN_VERSION_KEY = 'bilibiliPlayer.skinVersion';
+/** 已经为哪个扩展版本自动重载过窗口：保证一个版本只自动重载一次，避免循环 */
+const AUTO_RELOAD_KEY = 'bilibiliPlayer.skinAutoReloadVersion';
 /** 用户是否开过皮肤：VS Code 升级会覆盖 workbench.html，靠它决定要不要自动补回注入。 */
 /** 应用补丁后的那一次重载要自动显示；之后每次启动都默认关闭，等用户执行「开启」。 */
 const SHOW_ONCE_KEY = 'bilibiliPlayer.showOnce';
@@ -283,7 +285,7 @@ async function initServices(context: vscode.ExtensionContext): Promise<Services>
     log('已清理上个会话残留的窗口占用记录', '皮肤');
   }
 
-  await syncSkinConfig(context, started);
+  await syncSkinConfig(context, started, { autoReload: true });
   if (installs.length > 0 && !patched) {
     await reapplyAfterUpdate(context, started, version);
   }
@@ -383,34 +385,57 @@ async function getOrCreateToken(context: vscode.ExtensionContext): Promise<strin
   return token;
 }
 
-async function syncSkinConfig(context: vscode.ExtensionContext, started: Services): Promise<void> {
+/**
+ * 让安装目录里的皮肤资源跟上当前扩展版本。
+ *
+ * 三个判据，任一命中就重写：注入记录里的版本对不上、资源文件缺失、
+ * 或者**文件内容**和扩展里打包的不一样。内容比对是最后的兜底：
+ * Windows 上写入被占用、上次只写了一半、开发时重打包，版本号都可能没变，
+ * 但用户看到的还是旧 HUD（“更新了没变化”），只有比内容能发现。
+ *
+ * 返回是否真的重写了资源（调用方据此决定要不要提示重载窗口）。
+ */
+async function syncSkinConfig(
+  context: vscode.ExtensionContext,
+  started: Services,
+  options: { autoReload?: boolean } = {},
+): Promise<boolean> {
   const patched = allWorkbenches().filter((install) => isPatched(install));
   if (patched.length === 0) {
-    return;
+    return false;
   }
 
   const config = skinConfigFor(context, started);
   try {
-    const needsInject = patched.some((install) => {
-      const current = readSkinConfigFile(install);
+    const assets = readSkinAssets(context, config);
+    const stale = patched.filter((install) => {
       const assetsDir = path.dirname(install.htmlPath);
-      const assetsMissing =
-        !fs.existsSync(path.join(assetsDir, SKIN_JS)) || !fs.existsSync(path.join(assetsDir, SKIN_CSS));
+      const current = readSkinConfigFile(install);
       // 只有扩展版本变化或注入文件丢失时才重写 workbench.html。
       // 端口/令牌变化只改 config 文件：HUD 会自动扫描 17321-17330 并 401 自愈，
       // 而重写 workbench.html 会让 VS Code 主进程缓存的校验和失配，下次窗口误报“安装损坏”。
-      return !current || current.version !== config.version || assetsMissing;
+      if (!current || current.version !== config.version) {
+        return true;
+      }
+      const jsPath = path.join(assetsDir, SKIN_JS);
+      if (!fs.existsSync(jsPath) || !fs.existsSync(path.join(assetsDir, SKIN_CSS))) {
+        return true;
+      }
+      try {
+        return fs.readFileSync(jsPath, 'utf8') !== assets.js;
+      } catch {
+        return true;
+      }
     });
 
-    if (!needsInject) {
+    if (stale.length === 0) {
       for (const install of patched) {
         writeSkinConfig(install, renderSkinConfig(config));
       }
-      return;
+      return false;
     }
 
-    // 版本变化：把所有已注入的副本一起重写，避免“改了一份、加载的是另一份”
-    const assets = readSkinAssets(context, config);
+    // 把所有已注入的副本一起重写，避免“改了一份、加载的是另一份”
     for (const install of patched) {
       applyPatch(install, assets, {
         backupRoot: path.join(context.globalStorageUri.fsPath, 'workbench-backups'),
@@ -418,16 +443,36 @@ async function syncSkinConfig(context: vscode.ExtensionContext, started: Service
         log,
       });
     }
-    log('皮肤资源已更新（扩展版本变化），重载窗口后生效。', '皮肤');
+    await context.globalState.update(SKIN_VERSION_KEY, config.version);
+    log(
+      `皮肤资源已刷新（扩展 ${config.version}，重写 ${patched.length} 份 workbench.html，其中 ${stale.length} 份需要更新）。`,
+      '皮肤',
+    );
+
+    // 启动时发现版本不一致就直接重载一次：Windows 上用户经常只装完 vsix
+    // 就以为完事了，窗口里跑的还是旧 skin.js，表现就是“更新了没变化”。
+    // 同一个版本只自动重载一次，写失败时不会来回抖。
+    const autoReloadedFor = context.globalState.get<string>(AUTO_RELOAD_KEY);
+    if (options.autoReload && autoReloadedFor !== config.version) {
+      await context.globalState.update(AUTO_RELOAD_KEY, config.version);
+      log('皮肤资源已更新，1.2 秒后自动重载窗口以加载新版本。', '皮肤');
+      setTimeout(() => {
+        void vscode.commands.executeCommand('workbench.action.reloadWindow');
+      }, 1200);
+      return true;
+    }
+
     void vscode.window
-      .showInformationMessage('B站皮肤已随扩展更新，需要重载窗口生效。', '重载窗口')
+      .showInformationMessage(`bili-in-code 已更新到 ${config.version}，重载窗口后生效。`, '立即重载')
       .then((choice) => {
         if (choice) {
           void vscode.commands.executeCommand('workbench.action.reloadWindow');
         }
       });
+    return true;
   } catch (error) {
     log(`同步皮肤配置失败：${toMessage(error)}`, '错误');
+    return false;
   }
 }
 
@@ -490,11 +535,18 @@ async function runDiagnose(context: vscode.ExtensionContext): Promise<void> {
       });
     }
     const assetsDir = path.dirname(install.htmlPath);
+    let skinJsMtime = '';
     for (const file of [SKIN_JS, SKIN_CSS, SKIN_CONFIG]) {
       const target = path.join(assetsDir, file);
       try {
-        const size = fs.statSync(target).size;
-        push(`  ${file}`, size >= 1024 ? `${Math.round(size / 1024)} KB（${size} B）` : `${size} B`);
+        const stat = fs.statSync(target);
+        if (file === SKIN_JS) {
+          skinJsMtime = stat.mtime.toLocaleString();
+        }
+        push(
+          `  ${file}`,
+          `${stat.size >= 1024 ? `${Math.round(stat.size / 1024)} KB（${stat.size} B）` : `${stat.size} B`} / ${stat.mtime.toLocaleString()}`,
+        );
       } catch {
         push(`  ${file}`, '缺失');
       }
@@ -528,6 +580,20 @@ async function runDiagnose(context: vscode.ExtensionContext): Promise<void> {
     const config = readSkinConfigFile(install);
     push('注入配置', config ? `端口 ${config.port} / 版本 ${config.version}` : '读不到');
 
+    // 「更新了没变化」先看这里：资源版本和扩展版本对不上，就说明这台机器上的注入还没刷新
+    const extVersion = String(context.extension.packageJSON.version ?? '?');
+    if (!patched) {
+      push('更新检查', '还没注入皮肤，执行「开启」');
+    } else if (!config) {
+      push('更新检查', '注入目录里没有配置文件，执行「开启」重新写入');
+    } else if (config.version !== extVersion) {
+      push(
+        '更新检查',
+        `资源是 ${config.version}，扩展是 ${extVersion} → 执行「开启」刷新资源后重载窗口`,
+      );
+    } else {
+      push('更新检查', `资源与扩展版本一致（${extVersion}）${skinJsMtime ? `，JS 更新于 ${skinJsMtime}` : ''}`);
+    }
   }
 
   if (services) {
@@ -595,6 +661,10 @@ async function runEnable(context: vscode.ExtensionContext): Promise<void> {
     }
 
     const started = await requireServices();
+
+    // 已注入时也检查一次资源：扩展更新后如果启动时的同步被跳过/失败，
+    // 「开启」就是用户的第二次机会，不用先关闭再开启。
+    await syncSkinConfig(context, started);
 
     // 同一时间只允许一个窗口开着：已经在别的窗口开着就直接拒绝，
     // 否则会出现两个窗口同时播放、关掉一个另一个还在的情况。

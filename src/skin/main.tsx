@@ -45,7 +45,7 @@ async function waitForApi(config: SkinConfig): Promise<SkinApi | null> {
     attempts += 1;
     if (await api.probe()) {
       if (api.bindInfo?.matched) {
-        api.log({ level: 'info', message: 'hud bound', data: api.bindInfo });
+        api.log({ level: 'info', message: 'hud bound', data: { ...api.bindInfo, skinVersion: api.skinVersion } });
         return api;
       }
       // 新开的窗口，页面比扩展宿主先起来：这时只能扫到别的窗口的服务。
@@ -65,7 +65,7 @@ async function waitForApi(config: SkinConfig): Promise<SkinApi | null> {
     console.warn('[bilibili-skin] 连不上扩展宿主的本地服务：检查扩展是否已启用、端口 17321-17330 是否被占用');
     return null;
   }
-  api.log({ level: 'info', message: 'hud bound (fallback)', data: api.bindInfo });
+  api.log({ level: 'info', message: 'hud bound (fallback)', data: { ...api.bindInfo, skinVersion: api.skinVersion } });
   return api;
 }
 
@@ -82,7 +82,7 @@ function watchBinding(api: SkinApi): void {
     tries += 1;
     void api.probe().then((port) => {
       if (port !== null && api.bindInfo?.matched) {
-        api.log({ level: 'info', message: 'hud rebound', data: api.bindInfo });
+        api.log({ level: 'info', message: 'hud rebound', data: { ...api.bindInfo, skinVersion: api.skinVersion } });
         window.clearInterval(timer);
         return;
       }
@@ -195,7 +195,7 @@ function retryMount(config: SkinConfig): void {
     void api.probe().then((port) => {
       if (port !== null) {
         window.clearInterval(timer);
-        api.log({ level: 'info', message: 'hud bound (late)', data: api.bindInfo });
+        api.log({ level: 'info', message: 'hud bound (late)', data: { ...api.bindInfo, skinVersion: api.skinVersion } });
         console.info('[bilibili-skin] 延迟连接成功，端口', port);
         mount(api);
         return;

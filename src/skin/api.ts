@@ -108,6 +108,11 @@ export class SkinApi {
     return this.preferredPort;
   }
 
+  /** 这份注入脚本自己的版本，用来排查“扩展更新了但加载的还是旧 skin.js”。 */
+  get skinVersion(): string {
+    return this.config.version;
+  }
+
   /** 最近一次 probe 的绑定结果，用于排查多窗口连错端口。 */
   get bindInfo(): { title: string; port: number; matched: boolean; candidates: unknown } | null {
     return this.bindReport;
