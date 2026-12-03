@@ -13,8 +13,6 @@ import { useGSAP } from '@gsap/react';
 import {
   ChevronLeft,
   ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   MessageDots,
   Minus,
   PictureInPicture,
@@ -28,6 +26,7 @@ import {
   X,
 } from '@ricons/tabler';
 import { ChevronRight20Filled } from '@ricons/fluent';
+import { SkipBack, SkipForward } from '@ricons/carbon';
 import { LiveTvFilled, MoreHorizTwotone } from '@ricons/material';
 import { Toaster, toast } from 'sonner';
 import { parseVideoInput } from '../bilibili/parse';
@@ -80,7 +79,7 @@ function bufferedAhead(video: HTMLVideoElement): number {
 /** 小屏视频框的最小宽度（px） */
 const MINI_MIN_WIDTH = 120;
 /** 快进/快退一步的秒数（⌘/Ctrl+Shift+. / , 与进度条两侧按钮共用） */
-const SEEK_STEP_SECONDS = 15;
+const SEEK_STEP_SECONDS = 10;
 /** 续播点最多隔多久写一次盘（意外退出最多丢这几秒） */
 const POSITION_SAVE_INTERVAL_MS = 5000;
 
@@ -308,6 +307,8 @@ export function Hud({ api, videoHost }: HudProps) {
   const mediaErrorRef = useRef<string | null>(null);
   const backupIndex = useRef(0);
   const pendingSeek = useRef(0);
+  /** 换源（切清晰度/换线路/下一集）前是否正在播放：换完要接着播 */
+  const resumePlaybackRef = useRef(false);
   /** 最近一次切换视频源的时间：切换瞬间的 error 多半是上一个请求被 abort */
   const srcChangedAt = useRef(0);
   const errorRetryTimer = useRef<number | undefined>(undefined);
@@ -468,8 +469,11 @@ export function Hud({ api, videoHost }: HudProps) {
       // 关键生命周期：先标记切换中并暂停/卸载旧音轨。
       // 否则加载期间 250ms 的 syncAudio 会把刚暂停的旧 audio 重新 play，
       // 等新音轨挂载后旧 audio 已被卸载，却可能作为 detached element 继续出声。
-      // 切走之前先把当前视频看到的位置记下来
+      // 切走之前先把当前视频看到的位置和播放状态记下来
       savePosition('beacon');
+      resumePlaybackRef.current = Boolean(
+        videoRef.current && !videoRef.current.paused && !videoRef.current.ended,
+      );
       audioSwitching.current = true;
       audioBackupIndex.current = 0;
       audioWavTried.current = false;
@@ -832,6 +836,9 @@ export function Hud({ api, videoHost }: HudProps) {
     frameNudged.current = false;
     bufferingRef.current = false;
     setBuffering(false);
+    // 源换了以后 <video> 会自己停下来，但 pause 事件不一定会补发，
+    // 所以这里先把播放状态归零，避免“已经暂停了按钮还显示暂停中”。
+    setPlaying(false);
     window.clearTimeout(errorRetryTimer.current);
     video.load();
 
@@ -872,7 +879,10 @@ export function Hud({ api, videoHost }: HudProps) {
       }
     }
 
-    if ((liveMode || settingsRef.current.autoplay) && visibleRef.current) {
+    // 切清晰度/换线路/下一集：原来在播就接着播，不要停在第一帧
+    const resumePlayback = resumePlaybackRef.current;
+    resumePlaybackRef.current = false;
+    if ((resumePlayback || liveMode || settingsRef.current.autoplay) && visibleRef.current) {
       void video.play()?.catch((error) => {
         // VS Code/Chromium 可能阻止带声音的自动播放；提醒用户点一下。
         if (settingsRef.current.muted === false) {
@@ -2121,11 +2131,13 @@ export function Hud({ api, videoHost }: HudProps) {
       return;
     }
     setCurrentTime(target);
-    toast.info(`${delta > 0 ? '快进' : '快退'} 15 秒 · ${formatTime(target)}`, { id: 'bili-seek' });
+    toast.info(`${delta > 0 ? '快进' : '快退'} ${SEEK_STEP_SECONDS} 秒 · ${formatTime(target)}`, {
+      id: 'bili-seek',
+    });
   }, []);
 
   /**
-   * ⌘/Ctrl + Shift + . 快进 15s，⌘/Ctrl + Shift + , 快退 15s。
+   * ⌘/Ctrl + Shift + . 快进 10s，⌘/Ctrl + Shift + , 快退 10s。
    * 用 window 的捕获阶段监听：一定早于 VS Code 的 keydown（document 冒泡），
    * 按下后 preventDefault，编辑器里也不会插入 ">" / "<"。
    * 用 event.code 判断，避免 Shift 改变 e.key（"," 会变成 "<"）和键盘布局差异。
@@ -2223,6 +2235,7 @@ export function Hud({ api, videoHost }: HudProps) {
       backupIndex.current += 1;
       // 换备用线路后从当前位置接着放，不要从头开始
       pendingSeek.current = videoRef.current?.currentTime ?? 0;
+      resumePlaybackRef.current = Boolean(videoRef.current && !videoRef.current.paused);
       setSrcUrl(next);
       return;
     }
@@ -2847,11 +2860,11 @@ export function Hud({ api, videoHost }: HudProps) {
                       <button
                         type="button"
                         className="bili-icon-btn bili-seek-btn"
-                        title="快退 15 秒（⌘/Ctrl+Shift+,）"
-                        aria-label="快退 15 秒"
+                        title="快退 10 秒（⌘/Ctrl+Shift+,）"
+                        aria-label="快退 10 秒"
                         onClick={() => seekBy(-SEEK_STEP_SECONDS)}
                       >
-                        <ChevronsLeft width={15} height={15} />
+                        <SkipBack width={16} height={16} />
                       </button>
                       <Slider
                         className="bp-flex-1"
@@ -2870,11 +2883,11 @@ export function Hud({ api, videoHost }: HudProps) {
                       <button
                         type="button"
                         className="bili-icon-btn bili-seek-btn"
-                        title="快进 15 秒（⌘/Ctrl+Shift+.）"
-                        aria-label="快进 15 秒"
+                        title="快进 10 秒（⌘/Ctrl+Shift+.）"
+                        aria-label="快进 10 秒"
                         onClick={() => seekBy(SEEK_STEP_SECONDS)}
                       >
-                        <ChevronsRight width={15} height={15} />
+                        <SkipForward width={16} height={16} />
                       </button>
                       {info ? (
                         <span className="bp-w-[86px] bp-shrink-0 bp-text-right bp-text-[11px] bp-tabular-nums bili-muted">

@@ -113,6 +113,13 @@ HUD 设置 <video src="https://*.bilivideo.com/....mp4">
 
 清晰度：≤720P 用 `fnval=1` durl（自带音轨）；请求 1080P/1080P+ 时同时请求 `fnval=16` DASH，若 DASH 实际清晰度高于 durl，则使用 DASH 的视频轨 + 独立 AAC 音轨，两个原生媒体元素同步播放。登录/退出会递增 `authRevision`，HUD 自动重拉 playurl 刷新列表；选择不可用档位会显示回落提示。
 
+换源（切清晰度 / 换备用 CDN / 下一集）时 `<video>` 会自己停下来，但 `pause` 事件不保证补发，所以：
+
+- `load()` 开头把「换之前在播吗」记进 `resumePlaybackRef`
+- 起播 effect 先 `setPlaying(false)`（按钮状态先归零，和真实状态对齐），再按
+  `resumePlaybackRef || 直播 || autoplay 设置` 决定要不要 `play()`
+- 暂停状态下切清晰度不会自己播起来，位置由 `pendingSeek` 保持
+
 ## 7. 上下集与合集
 
 `view` 返回：
