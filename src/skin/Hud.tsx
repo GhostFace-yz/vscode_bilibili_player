@@ -64,8 +64,6 @@ interface HudProps {
 const QUALITY_CHOICES = [16, 32, 64, 74, 80, 112, 116, 120];
 /** 胶囊 width 过渡时长，必须和 tailwind.css 里 .bili-pill 的 transition 一致 */
 const PILL_MOTION_MS = 760;
-/** 卡顿后至少缓冲到这么多秒再继续播放，避免刚恢复又立刻卡住 */
-const BUFFER_AHEAD_SECONDS = 2.5;
 
 /** 当前播放位置后面还有多少秒已缓冲的数据。 */
 function bufferedAhead(video: HTMLVideoElement): number {
@@ -203,8 +201,6 @@ export function Hud({ api, videoHost }: HudProps) {
   const startedRef = useRef(false);
   /** 这一个视频源是否真的播起来过（onPlaying 之后才为 true）。 */
   const hasPlayedRef = useRef(false);
-  /** 最近一次 play() 的时间：初始缓冲期间不能 pause()，否则会打断 play()。 */
-  const playRequestedAt = useRef(0);
   /** 点播暂停在第一帧时，确保浏览器真的把这一帧画出来（每换一次源只做一次）。 */
   const frameNudged = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -750,7 +746,6 @@ export function Hud({ api, videoHost }: HudProps) {
     }
 
     if ((liveMode || settingsRef.current.autoplay) && visibleRef.current) {
-      playRequestedAt.current = Date.now();
       void video.play()?.catch((error) => {
         // VS Code/Chromium 可能阻止带声音的自动播放；提醒用户点一下。
         if (settingsRef.current.muted === false) {
@@ -798,7 +793,6 @@ export function Hud({ api, videoHost }: HudProps) {
               return;
             }
             startedRef.current = true;
-            playRequestedAt.current = Date.now();
             void current.play().catch(() => undefined);
           },
         },
@@ -1142,51 +1136,42 @@ export function Hud({ api, videoHost }: HudProps) {
     [applyMediaSettings, notePlayError],
   );
 
-  /** 数据够了再恢复；不够就让 video 保持暂停，避免“播 0.2s 又卡”的抖动。 */
+  /**
+   * 数据够了就收掉 spinner。
+   * 这里**不**再 play/pause video：卡顿时 pause() + 恢复时 play() 会让
+   * Chromium 从上一个关键帧重新起解码，画面看起来就是同一秒在循环。
+   * 视频元素自己会在数据到位后继续播，我们只负责 UI。
+   */
   const tryResume = useCallback(() => {
     const video = videoRef.current;
     if (!video || !bufferingRef.current || video.seeking || video.error) {
       return;
     }
-    const ahead = bufferedAhead(video);
-    const remaining = Number.isFinite(video.duration)
-      ? Math.max(0, video.duration - video.currentTime)
-      : Number.POSITIVE_INFINITY;
-    // 直播的缓冲窗口本来就短，等 2.5s 会一直起不来。
-    const target = liveMode ? 1.2 : BUFFER_AHEAD_SECONDS;
-    const need = Math.min(target, Math.max(0.6, remaining - 0.4));
-    if (ahead < need && video.readyState < 4) {
+    if (video.paused || video.readyState < 3) {
       return;
     }
     bufferingRef.current = false;
     setBuffering(false);
-    playRequestedAt.current = Date.now();
-    void video.play().catch(() => {
-      // 自动播放限制/用户刚暂停：回到暂停态，下一轮再试
-    });
-  }, [liveMode]);
+  }, []);
 
-  /** 卡住：暂停 video 和音轨，显示 spinner，等缓冲区够再恢复。 */
+  /**
+   * 卡顿：显示 spinner、暂停音轨，让 video 保持原样自己续播。
+   * 之前这里会 video.pause()，再由 tryResume 里 video.play() 恢复；
+   * 每次 pause/play 解码器都要从关键帧重启，表现就是「同一个 1s 画面循环」。
+   */
   const handleWaiting = useCallback(() => {
     const video = videoRef.current;
     // 预加载/用户暂停时也会触发 waiting，别把它当成卡顿。
     if (!video || video.paused || video.ended || video.error) {
       return;
     }
+    // 缓冲区已经够用时（stalled 在缓冲满后也会触发）不算卡顿，别闪 spinner、也别停音轨
+    if (video.readyState >= 3 && bufferedAhead(video) >= 0.5) {
+      return;
+    }
     bufferingRef.current = true;
     setBuffering(true);
     audioRef.current?.pause();
-    // 首帧/首次缓冲阶段调用 pause() 会让 play() 的 Promise 以
-    // AbortError（“The play() request was interrupted by a call to pause()”）结束，
-    // 用户看到的就是“播放失败”。还没真正播起来就先让它继续缓冲。
-    if (!hasPlayedRef.current) {
-      return;
-    }
-    // 用户刚点播放 / 刚 seek 完也让缓冲自然进行，别立刻打断。
-    if (Date.now() - playRequestedAt.current < 1200) {
-      return;
-    }
-    video.pause();
   }, []);
 
   // 缓冲期间 progress 不一定及时，额外轮询一次缓冲区。
@@ -1264,6 +1249,7 @@ export function Hud({ api, videoHost }: HudProps) {
 
   const describeMedia = (media: HTMLMediaElement) => ({
     src: (media.currentSrc || media.getAttribute('src') || '').slice(0, 180),
+    currentTime: Math.round(media.currentTime * 1000) / 1000,
     readyState: media.readyState,
     networkState: media.networkState,
     paused: media.paused,
@@ -1852,7 +1838,6 @@ export function Hud({ api, videoHost }: HudProps) {
     // 用户点击是手势，确保此时把静音/音量重新应用一次再 play，避免自动播放阶段被静音后一直无声。
     applyMediaSettings();
     if (video.paused) {
-      playRequestedAt.current = Date.now();
       void video
         .play()
         .then(() => setAudioBlocked(false))
@@ -2444,10 +2429,10 @@ export function Hud({ api, videoHost }: HudProps) {
           onPause={(event) => {
             setPlaying(false);
             setAudioBlocked(false);
-            // 卡顿导致的 pause 由 handleWaiting 负责，不要把 buffering 清掉。
-            if (!bufferingRef.current) {
-              setBuffering(false);
-            }
+            // 现在卡顿不会再 pause video（只停音轨），所以 pause 一律是用户/系统暂停：
+            // 必须把 buffering 收掉，否则 spinner 会一直卡在暂停态。
+            bufferingRef.current = false;
+            setBuffering(false);
             const audio = audioRef.current;
             if (audio) {
               audio.pause();

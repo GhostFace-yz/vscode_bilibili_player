@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.22
+
+- 修复「卡顿后画面一直重复约 1 秒」：之前 `waiting` 时会把 `<video>` 暂停，400ms 后的
+  `tryResume` 又 `play()` 回来；每次 pause/play 解码器都会从上一个关键帧重新起解码
+  （B 站关键帧约 1–2 秒一个），看到的就是同一小段画面循环。现在卡顿只显示 spinner、
+  只暂停独立音轨，视频元素自己续播，不再人为 pause/play
+- `stalled` 在缓冲区已满时也会触发，之前会误判成卡顿（闪 spinner、停音轨）；
+  现在 `readyState >= 3` 且缓冲还够时直接忽略
+- 用户暂停时一律清掉 buffering（此前只有非卡顿暂停才清，可能一直卡在 spinner）
+- 媒体事件日志补充 `currentTime`，下次能直接看出播放位置是否回退
+
 ## 0.7.21
 
 - 修复 Windows 上音轨一直不同步/没声音：日志里是 `音轨下载失败：fetch failed`（mcdn 节点）
