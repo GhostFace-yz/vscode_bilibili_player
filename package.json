@@ -2,7 +2,7 @@
   "name": "bili-in-code",
   "displayName": "bili-in-code",
   "description": "把 B 站视频铺在 VS Code 编辑区背景层播放，边写代码边看视频（支持直播、弹幕、小屏模式）。",
-  "version": "0.7.22",
+  "version": "0.7.23",
   "packageManager": "pnpm@10.32.1",
   "icon": "media/logo.png",
   "publisher": "YangZheng",
@@ -155,6 +155,26 @@
           "type": "boolean",
           "default": false,
           "description": "弹幕：打开后会把视频当前的弹幕按播放时间逐条打印到「Bilibili 皮肤」输出面板。",
+          "order": 5
+        },
+        "bilibiliPlayer.rate": {
+          "type": "number",
+          "default": 1,
+          "enum": [
+            0.5,
+            1,
+            1.5,
+            2,
+            4
+          ],
+          "enumDescriptions": [
+            "0.5x",
+            "1.0x（原速）",
+            "1.5x",
+            "2.0x",
+            "4.0x"
+          ],
+          "description": "播放倍速（点播）。胶囊上的倍速键按 0.5x → 1.0x → 1.5x → 2.0x → 4.0x 循环，直播固定 1x。",
           "order": 5
         },
         "bilibiliPlayer.cropBars": {

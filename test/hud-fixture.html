@@ -270,6 +270,22 @@
     const wantError = params.get('error') === '1';
     const wantMini = params.get('mini') === '1';
     const wantDanmaku = params.get('danmaku') === '1';
+    const wantRate = Number(params.get('rate') ?? 1);
+    // panel=1 直接展开详情面板；pill=1 展开宽胶囊；rate 用来截倍速的图
+    if (params.get('panel') === '1') {
+      try {
+        localStorage.setItem('bili.skin.panel', 'open');
+      } catch {
+        // ignore
+      }
+    }
+    if (params.get('pill') === '1') {
+      try {
+        localStorage.setItem('bili.skin.panel', 'pill');
+      } catch {
+        // ignore
+      }
+    }
     const wantNoFfmpeg = params.get('noffmpeg') === '1';
 
     const svg = (body) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(body);
@@ -304,6 +320,7 @@
         cropBars: false,
         miniRect: { x: 0.62, y: 0.55, w: 0.32 },
         danmaku: wantDanmaku,
+        rate: wantRate,
       },
       loggedIn: true,
       user: { mid: 1, name: '三星堆机甲战士', face: avatar, vip: true },
@@ -442,6 +459,18 @@
       }
       if (wantMini) {
         document.querySelector('button[title="小屏设置"]')?.click();
+      }
+      if (params.get('pill') === '1') {
+        // HUD 挂载大约要 4s（waitForApi 的兜底等待），所以轮询到胶囊出现再点开，
+        // 展开成宽胶囊（data-mini=false）后就不再重复点
+        const timer = setInterval(() => {
+          const pill = document.querySelector('.bili-pill');
+          if (!pill || pill.dataset.mini !== 'true') {
+            return;
+          }
+          document.querySelector('.bili-mini-btn')?.click();
+        }, 400);
+        setTimeout(() => clearInterval(timer), 14000);
       }
     }, 700);
 

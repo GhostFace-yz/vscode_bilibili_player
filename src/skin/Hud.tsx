@@ -39,7 +39,7 @@ import type {
   SkinState,
   VideoRef,
 } from '../shared/types';
-import { DEFAULT_SKIN_SETTINGS } from '../shared/types';
+import { DEFAULT_SKIN_SETTINGS, PLAYBACK_RATES } from '../shared/types';
 import { SkinApi } from './api';
 import { Button } from './components/ui/button';
 import { Slider } from './components/ui/slider';
@@ -237,6 +237,10 @@ export function Hud({ api, videoHost }: HudProps) {
   mutedRef.current = muted;
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
+  const rateRef = useRef(settings.rate);
+  rateRef.current = settings.rate;
+  const liveModeRef = useRef(liveMode);
+  liveModeRef.current = liveMode;
 
   // 视频原始宽高比：metadata 加载完 / 切换清晰度后更新
   const updateVideoRatio = useCallback((video: HTMLVideoElement) => {
@@ -244,20 +248,39 @@ export function Hud({ api, videoHost }: HudProps) {
     setVideoRatio((previous) => (Math.abs(previous - ratio) < 0.0005 ? previous : ratio));
   }, []);
 
+  /**
+   * 当前生效的倍速。
+   * 直播不能倍速：HLS 直播加速只会不停追帧、然后卡住，所以固定 1x。
+   */
+  const effectiveRate = useCallback((): number => {
+    if (liveModeRef.current) {
+      return 1;
+    }
+    const rate = rateRef.current;
+    return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : 1;
+  }, []);
+
   // 确保媒体元素的声音状态与 HUD 一致（自动播放/重新挂载时尤其重要）
   const applyMediaSettings = useCallback(() => {
     const video = videoRef.current;
     const audio = audioRef.current;
+    const rate = effectiveRate();
     if (video) {
       // 有独立音轨时 video 必须静音，避免原生 durl 的内嵌音轨和 audio 双响。
       video.muted = mutedRef.current || Boolean(audio);
       video.volume = volumeRef.current;
+      if (video.playbackRate !== rate) {
+        video.playbackRate = rate;
+      }
     }
     if (audio) {
       audio.muted = mutedRef.current;
       audio.volume = volumeRef.current;
+      if (audio.playbackRate !== rate) {
+        audio.playbackRate = rate;
+      }
     }
-  }, []);
+  }, [effectiveRate]);
 
   const notePlayError = useCallback((error: unknown) => {
     const name = errorName(error);
@@ -1007,6 +1030,11 @@ export function Hud({ api, videoHost }: HudProps) {
     }
   }, [volume]);
 
+  // 倍速变化、点播/直播切换都要重新落到媒体元素上（直播固定 1x）
+  useEffect(() => {
+    applyMediaSettings();
+  }, [settings.rate, liveMode, applyMediaSettings]);
+
   useEffect(() => {
     setAudioReady(false);
   }, [audioSrc]);
@@ -1103,10 +1131,12 @@ export function Hud({ api, videoHost }: HudProps) {
 
       // 只在明显漂移时 seek。之前 force 每次 canplay 都写 currentTime，
       // 会触发 seek -> canplay -> seek 的死循环，几秒内打出上万条事件把渲染进程拖死。
+      // 倍速越高，同样 250ms 内攒出的媒体时间越多，容忍度要跟着放大，否则 4x 会一直纠偏。
       const drift = audio.currentTime - video.currentTime;
+      const driftTolerance = Math.max(0.3, video.playbackRate * 0.3);
       const now = Date.now();
       // 最少间隔 1s，避免 seek -> canplay -> seek 的反馈环把渲染进程拖死。
-      if (Math.abs(drift) > 0.3 && !audio.seeking && now - lastAudioSeek.current > 1000) {
+      if (Math.abs(drift) > driftTolerance && !audio.seeking && now - lastAudioSeek.current > 1000) {
         lastAudioSeek.current = now;
         try {
           audio.currentTime = video.currentTime;
@@ -1114,8 +1144,8 @@ export function Hud({ api, videoHost }: HudProps) {
           // 音频尚未可 seek
         }
       }
-      if (audio.playbackRate !== 1) {
-        audio.playbackRate = 1;
+      if (audio.playbackRate !== video.playbackRate) {
+        audio.playbackRate = video.playbackRate;
       }
       if (audio.paused && !audioPlayPending.current) {
         audioPlayPending.current = true;
@@ -1937,6 +1967,32 @@ export function Hud({ api, videoHost }: HudProps) {
       toast.info('弹幕会按播放时间打印到「Bilibili 皮肤」输出面板');
     }
   };
+
+  /** 直接选一个倍速（详情面板的单选框 / 胶囊循环都会走这里） */
+  const changeRate = useCallback(
+    (rate: number) => {
+      if (liveMode) {
+        toast.info('直播不支持倍速');
+        return;
+      }
+      if (!PLAYBACK_RATES.includes(rate) || rate === rateRef.current) {
+        return;
+      }
+      updateSettings({ rate });
+    },
+    [liveMode, updateSettings],
+  );
+
+  /** 胶囊上的倍速键：每点一次切到下一档，到 4.0x 后回到 0.5x */
+  const cycleRate = useCallback(() => {
+    if (liveMode) {
+      toast.info('直播不支持倍速');
+      return;
+    }
+    const index = PLAYBACK_RATES.indexOf(rateRef.current);
+    const next = PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length] ?? 1;
+    updateSettings({ rate: next });
+  }, [liveMode, updateSettings]);
 
   // 展开动画期间先别挂 Tooltip，否则鼠标扫过音量按钮会提前弹出来
   const canHoverVolume = pillWide && !open && !pillExpanding;
@@ -2957,6 +3013,36 @@ export function Hud({ api, videoHost }: HudProps) {
                 onChange={(value) => updateSettings({ dim: value })}
               />
 
+              <div className="bili-divider-t bp-pt-2.5">
+                <div className="bp-flex bp-items-center bp-justify-between bp-gap-3">
+                  <span className="bp-text-[12px]">播放倍速</span>
+                  <span className="bp-text-[10px] bili-muted">
+                    {liveMode ? '直播不支持倍速' : `当前 ${formatRate(settings.rate)}`}
+                  </span>
+                </div>
+                <div className="bili-radio-group" role="radiogroup" aria-label="播放倍速">
+                  {PLAYBACK_RATES.map((rate) => (
+                    <label
+                      key={rate}
+                      className="bili-radio"
+                      data-checked={!liveMode && settings.rate === rate}
+                      data-disabled={liveMode}
+                    >
+                      <input
+                        type="radio"
+                        name="bili-playback-rate"
+                        value={rate}
+                        checked={settings.rate === rate}
+                        disabled={liveMode}
+                        onChange={() => changeRate(rate)}
+                      />
+                      <span className="bili-radio-dot" aria-hidden="true" />
+                      <span>{formatRate(rate)}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
               <div className="bp-flex bp-items-center bp-justify-between bp-gap-3 bili-divider-t bp-pt-2.5">
                 <div className="bp-min-w-0">
                   <div className="bp-text-[12px]">移除黑边</div>
@@ -3148,19 +3234,20 @@ export function Hud({ api, videoHost }: HudProps) {
               ) : null}
               <button
                 type="button"
-                className="bili-icon-btn"
-                title={settings.danmaku ? '关闭弹幕输出' : '把弹幕按时间打印到输出面板'}
-                aria-label="弹幕"
-                aria-pressed={settings.danmaku}
+                className="bili-rate-btn"
+                title={liveMode ? '直播不支持倍速' : `倍速 ${formatRate(settings.rate)}，点击切换下一档`}
+                aria-label="倍速"
+                aria-pressed={!liveMode && settings.rate !== 1}
+                disabled={liveMode}
                 onClick={() => {
                   // 从迷你展开后鼠标正好落在右侧按钮上，避免误触
                   if (Date.now() - pillExpandedAt.current < 400) {
                     return;
                   }
-                  toggleDanmaku();
+                  cycleRate();
                 }}
               >
-                <MessageDots width={14} height={14} />
+                {formatRate(settings.rate)}
               </button>
               <button
                 type="button"
@@ -3299,6 +3386,12 @@ function SliderRow({ label, value, min, max, step, display, onChange }: SliderRo
       </span>
     </div>
   );
+}
+
+/** 倍速显示统一成 0.5x / 1.0x / 1.5x / 2.0x / 4.0x */
+function formatRate(rate: number): string {
+  const value = typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : 1;
+  return `${value.toFixed(1)}x`;
 }
 
 function formatTime(value: number): string {

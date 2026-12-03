@@ -64,7 +64,12 @@ export interface SkinSettings {
   miniRect: MiniRect;
   /** 弹幕：按播放时间把弹幕打印到输出面板 */
   danmaku: boolean;
+  /** 播放倍速：只能取 PLAYBACK_RATES 里的值（直播固定 1x） */
+  rate: number;
 }
+
+/** 可选播放倍速，胶囊上的倍速键按这个顺序循环 */
+export const PLAYBACK_RATES = [0.5, 1, 1.5, 2, 4];
 
 export interface BiliUser {
   mid: number;
@@ -159,6 +164,7 @@ export const DEFAULT_SKIN_SETTINGS: SkinSettings = {
   cropBars: true,
   miniRect: { x: 0.62, y: 0.55, w: 0.32 },
   danmaku: false,
+  rate: 1,
 };
 
 export function renderSkinConfig(config: SkinConfig): string {

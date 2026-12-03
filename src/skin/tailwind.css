@@ -634,6 +634,135 @@
   content: '';
 }
 
+/* 胶囊上的倍速键：0.5x / 1.0x / 1.5x …，非原速时高亮 */
+.bili-rate-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--bili-fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.bili-rate-btn:hover:not(:disabled) {
+  background: var(--bili-hover);
+  color: var(--bili-fg);
+}
+
+.bili-rate-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.bili-rate-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+#bili-skin-hud .bili-rate-btn[aria-pressed='true'] {
+  background: var(--bili-button-bg);
+  color: var(--bili-button-fg);
+}
+
+#bili-skin-hud .bili-rate-btn[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--bili-button-hover);
+  color: var(--bili-button-fg);
+}
+
+/* 详情面板里的倍速单选框 */
+.bili-radio-group {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.bili-radio {
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--bili-border);
+  border-radius: 7px;
+  color: var(--bili-fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.bili-radio:hover {
+  background: var(--bili-hover);
+  color: var(--bili-fg);
+}
+
+.bili-radio[data-checked='true'] {
+  border-color: var(--bili-accent);
+  background: color-mix(in srgb, var(--bili-accent) 14%, transparent);
+  color: var(--bili-fg);
+}
+
+.bili-radio[data-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 原生 radio 只保留语义和键盘操作，视觉交给 .bili-radio-dot */
+.bili-radio input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.bili-radio:has(input:focus-visible) {
+  outline: 1px solid var(--vscode-focusBorder, #6272a4);
+  outline-offset: 1px;
+}
+
+.bili-radio-dot {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--bili-fg-subtle);
+  border-radius: 50%;
+  transition: border-color 0.15s ease;
+}
+
+.bili-radio-dot::after {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bili-accent);
+  transform: scale(0);
+  transition: transform 0.15s ease;
+  content: '';
+}
+
+.bili-radio[data-checked='true'] .bili-radio-dot {
+  border-color: var(--bili-accent);
+}
+
+.bili-radio[data-checked='true'] .bili-radio-dot::after {
+  transform: scale(1);
+}
+
 .bili-play-btn {
   display: inline-flex;
   flex: 0 0 auto;

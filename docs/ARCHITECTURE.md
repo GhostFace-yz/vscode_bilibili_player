@@ -173,6 +173,7 @@ DASH 的独立音轨最容易出“双音轨”问题：`load()` 开始时先 `p
 - 请求带 `loadSeq`，旧响应不会覆盖新音轨
 - 新 `audioSrc` 挂载后强制 `audio.load()`，再恢复同步
 - 隐藏皮肤时媒体元素保持挂载、`display:none` 且暂停，避免卸载产生幽灵音频
+- 倍速：`applyMediaSettings()` 把同一个 rate 同时写给 `video` 和 `audio`，`syncAudio` 不再把 audio 强制 1x，而是跟随 `video.playbackRate`；纠偏容忍度按 `rate * 0.3` 放大，避免 4x 反复 seek。直播固定 1x（HLS 加速只会追帧后卡住）
 
 ## 12. 视频范围与 HUD 定位
 

@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import type { FitMode, MiniRect, SkinSettings } from './shared/types';
-import { DEFAULT_SKIN_SETTINGS } from './shared/types';
+import { DEFAULT_SKIN_SETTINGS, PLAYBACK_RATES } from './shared/types';
 
 export interface BilibiliPlayerSettings extends SkinSettings {
   defaultVideo: string;
@@ -29,6 +29,7 @@ export function getSettings(): BilibiliPlayerSettings {
     cropBars: config.get<boolean>('cropBars', true),
     miniRect: normalizeMiniRect(config.get<unknown>('miniRect')),
     danmaku: config.get<boolean>('danmaku', false),
+    rate: normalizeRate(config.get<number>('rate', 1)),
     useIframePlayer: config.get<boolean>('useIframePlayer', false),
     danmakuAutoScroll: config.get<boolean>('danmakuAutoScroll', true),
     audioCacheMaxMb: clamp(config.get<number>('audioCacheMaxMb', 120), 0, 4096),
@@ -36,9 +37,9 @@ export function getSettings(): BilibiliPlayerSettings {
 }
 
 export function getSkinSettings(): SkinSettings {
-  const { opacity, blur, dim, fit, muted, autoplay, quality, hiddenMode, cropBars, miniRect, danmaku } =
+  const { opacity, blur, dim, fit, muted, autoplay, quality, hiddenMode, cropBars, miniRect, danmaku, rate } =
     getSettings();
-  return { opacity, blur, dim, fit, muted, autoplay, quality, hiddenMode, cropBars, miniRect, danmaku };
+  return { opacity, blur, dim, fit, muted, autoplay, quality, hiddenMode, cropBars, miniRect, danmaku, rate };
 }
 
 /** 0.5.0 起 fit 只剩 full / mini，把老版本的 cover/contain/fill 写回 full，避免设置界面显示无效值。 */
@@ -84,6 +85,9 @@ export async function updateSkinSettings(patch: Partial<SkinSettings>): Promise<
   if (typeof patch.danmaku === 'boolean') {
     updates.push(config.update('danmaku', patch.danmaku, vscode.ConfigurationTarget.Global));
   }
+  if (typeof patch.rate === 'number' && PLAYBACK_RATES.includes(patch.rate)) {
+    updates.push(config.update('rate', patch.rate, vscode.ConfigurationTarget.Global));
+  }
   if (patch.miniRect) {
     updates.push(
       config.update('miniRect', normalizeMiniRect(patch.miniRect), vscode.ConfigurationTarget.Global),
@@ -121,4 +125,12 @@ function normalizeFit(value: string): FitMode {
 
 function normalizeQuality(value: number): number {
   return QUALITY_OPTIONS.includes(value) ? value : 80;
+}
+
+/** 倍速只认白名单里的值，写错/旧配置一律回落到 1x */
+function normalizeRate(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 1;
+  }
+  return PLAYBACK_RATES.includes(value) ? value : 1;
 }
