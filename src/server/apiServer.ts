@@ -10,6 +10,7 @@ import { pruneAudioCache } from './audioCache';
 import { detectContentAspect, type ContentAspect } from './contentAspect';
 import { BILI_UA } from '../bilibili/client';
 import { PORT_RANGE } from '../shared/types';
+import { normalizeResumePatch } from '../shared/resume';
 import type {
   DanmakuItem,
   LiveDanmakuItem,
@@ -723,6 +724,12 @@ function normalizePatch(patch: StatePatch): StatePatch {
   }
   if (patch.settings && typeof patch.settings === 'object') {
     normalized.settings = patch.settings;
+  }
+  if (patch.positions && typeof patch.positions === 'object') {
+    const positions = normalizeResumePatch(patch.positions);
+    if (Object.keys(positions).length > 0) {
+      normalized.positions = positions;
+    }
   }
 
   return normalized;

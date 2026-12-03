@@ -78,6 +78,16 @@ export interface BiliUser {
   vip: boolean;
 }
 
+/** 续播点：某个视频看到哪儿了（key = `${bvid}:${cid}`） */
+export interface ResumePoint {
+  /** 已播放的秒数 */
+  time: number;
+  /** 视频总时长，用来判断上次存的点是否还有效 */
+  duration: number;
+  /** 最后更新时间（写入时间），宿主按它裁剪最旧记录 */
+  updatedAt: number;
+}
+
 export interface SkinState {
   /** 当前窗口是否显示播放器（每个窗口独立） */
   visible: boolean;
@@ -90,6 +100,8 @@ export interface SkinState {
   user: BiliUser | null;
   /** 登录态版本号：登录/退出时递增，HUD 用它刷新清晰度列表 */
   authRevision: number;
+  /** 所有视频的续播点，HUD 换视频时按 key 查 */
+  positions: Record<string, ResumePoint>;
 }
 
 export interface StatePatch {
@@ -97,6 +109,8 @@ export interface StatePatch {
   openLogin?: boolean;
   video?: VideoRef | null;
   settings?: Partial<SkinSettings>;
+  /** 只合并、不覆盖：HUD 每次只上报当前视频那一条 */
+  positions?: Record<string, ResumePoint>;
 }
 
 export interface QualityOption {

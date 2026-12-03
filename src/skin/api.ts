@@ -6,6 +6,7 @@ import type {
   LoginPoll,
   LoginQr,
   PlayInfo,
+  ResumePoint,
   SkinConfig,
   SkinState,
   StatePatch,
@@ -209,6 +210,31 @@ export class SkinApi {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     });
+  }
+
+  /**
+   * 上报续播点。
+   * 页面隐藏/关闭时浏览器会取消普通 fetch，所以 beacon=true 时改用 sendBeacon
+   * （token 走查询参数，因为 beacon 不能带自定义 header）。
+   */
+  savePosition(points: Record<string, ResumePoint>, beacon = false): void {
+    const body = JSON.stringify({ positions: points });
+    const url = `http://127.0.0.1:${this.preferredPort}/api/state?token=${encodeURIComponent(this.config.token)}`;
+    try {
+      if (beacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }));
+        return;
+      }
+      void fetch(url, {
+        method: 'POST',
+        cache: 'no-store',
+        keepalive: true,
+        headers: { 'content-type': 'application/json' },
+        body,
+      }).catch(() => undefined);
+    } catch {
+      // 记不住进度不能影响播放
+    }
   }
 
   /** 把渲染进程里的错误/媒体事件送到扩展宿主，落盘成日志。 */

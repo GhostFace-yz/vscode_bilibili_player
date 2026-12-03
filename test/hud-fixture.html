@@ -271,6 +271,8 @@
     const wantMini = params.get('mini') === '1';
     const wantDanmaku = params.get('danmaku') === '1';
     const wantRate = Number(params.get('rate') ?? 1);
+    // pos=秒数 模拟“上次看到的位置”，用来截续播/快捷键的图
+    const wantPos = Number(params.get('pos') ?? 0);
     // panel=1 直接展开详情面板；pill=1 展开宽胶囊；rate 用来截倍速的图
     if (params.get('panel') === '1') {
       try {
@@ -325,6 +327,10 @@
       loggedIn: true,
       user: { mid: 1, name: '三星堆机甲战士', face: avatar, vip: true },
       authRevision: 1,
+      positions:
+        wantPos > 0
+          ? { 'BV1AosS6yEX9:1': { time: wantPos, duration: 1470, updatedAt: Date.now() } }
+          : {},
     };
 
     const info = {
@@ -381,9 +387,13 @@
         if (init?.method === 'POST') {
           try {
             const patch = JSON.parse(init.body || '{}');
-            Object.assign(state, patch);
-            if (patch.settings) {
-              state.settings = { ...state.settings, ...patch.settings };
+            const { settings, positions, ...rest } = patch;
+            Object.assign(state, rest);
+            if (settings) {
+              state.settings = { ...state.settings, ...settings };
+            }
+            if (positions) {
+              state.positions = { ...state.positions, ...positions };
             }
           } catch {
             // ignore

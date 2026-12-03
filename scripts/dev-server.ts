@@ -39,6 +39,7 @@ async function main(): Promise<void> {
     loggedIn: auth.loggedIn,
     user: auth.user,
     authRevision: auth.authRevision,
+    positions: {},
   };
 
   const liveHub = new LiveDanmakuHub(
@@ -68,6 +69,9 @@ async function main(): Promise<void> {
       }
       if (patch.settings) {
         state.settings = { ...state.settings, ...patch.settings };
+      }
+      if (patch.positions) {
+        state.positions = { ...state.positions, ...patch.positions };
       }
       return { ...state, loggedIn: auth.loggedIn, user: auth.user, authRevision: auth.authRevision };
     },

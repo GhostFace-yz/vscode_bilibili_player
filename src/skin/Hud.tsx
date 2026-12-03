@@ -13,6 +13,8 @@ import { useGSAP } from '@gsap/react';
 import {
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   MessageDots,
   Minus,
   PictureInPicture,
@@ -77,6 +79,10 @@ function bufferedAhead(video: HTMLVideoElement): number {
 }
 /** 小屏视频框的最小宽度（px） */
 const MINI_MIN_WIDTH = 120;
+/** 快进/快退一步的秒数（⌘/Ctrl+Shift+. / , 与进度条两侧按钮共用） */
+const SEEK_STEP_SECONDS = 15;
+/** 续播点最多隔多久写一次盘（意外退出最多丢这几秒） */
+const POSITION_SAVE_INTERVAL_MS = 5000;
 
 /**
  * 面板开合状态记在渲染进程里：默认收起成胶囊，不挡代码；
@@ -309,6 +315,11 @@ export function Hud({ api, videoHost }: HudProps) {
   const lastAuthRevision = useRef<number | null>(null);
   const saveTimer = useRef<number | undefined>(undefined);
   const pendingSave = useRef<Partial<SkinSettings>>({});
+  /** 当前媒体的 key（bvid:cid），续播点按它索引 */
+  const resumeKey = useRef('');
+  const lastPositionSave = useRef(0);
+  const infoRef = useRef<PlayInfo | null>(null);
+  infoRef.current = info;
   // 独立音轨是扩展宿主转码后的 MP3/WAV：VS Code 的 libffmpeg 没有 AAC 解码器，
   // 直接把 B 站 m4s 交给 <audio> 会报 DEMUXER_ERROR_NO_SUPPORTED_STREAMS。
   const audioBackupIndex = useRef(0);
@@ -332,6 +343,43 @@ export function Hud({ api, videoHost }: HudProps) {
       return undefined;
     }
   }, [api]);
+
+  /**
+   * 记一下“这个视频看到哪儿了”。
+   * - auto：播放中每 5s 一次（意外退出最多丢 5s）
+   * - force：暂停 / seek 结束这类关键时刻
+   * - beacon：页面隐藏、关闭窗口时用 sendBeacon，fetch 会被直接取消
+   */
+  const savePosition = useCallback(
+    (mode: 'auto' | 'force' | 'beacon' = 'auto') => {
+      const video = videoRef.current;
+      const info = infoRef.current;
+      if (!video || !info || !info.bvid || !info.cid || liveModeRef.current) {
+        return;
+      }
+      if (!video.isConnected || video.readyState < 1) {
+        return;
+      }
+      const now = Date.now();
+      if (mode === 'auto' && now - lastPositionSave.current < POSITION_SAVE_INTERVAL_MS) {
+        return;
+      }
+      const time = video.currentTime;
+      if (!Number.isFinite(time) || time < 1) {
+        return;
+      }
+      const duration =
+        Number.isFinite(video.duration) && video.duration > 0 ? video.duration : info.duration || 0;
+      // 片尾 15s 内视为看完：下次从头开始，而不是停在最后几秒
+      const storedTime = duration > 0 && time > duration - 15 ? 0 : time;
+      lastPositionSave.current = now;
+      api.savePosition(
+        { [playKey(info)]: { time: storedTime, duration, updatedAt: now } },
+        mode === 'beacon',
+      );
+    },
+    [api],
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -388,12 +436,40 @@ export function Hud({ api, videoHost }: HudProps) {
     }
   }, [open, connected]);
 
+  /**
+   * 新视频按 key 找上次看到的位置。
+   * 只在“换了视频”时才跳：切清晰度/刷新 playurl 用的还是同一个 key，不能把进度拽回去。
+   * 必须在 setSrcUrl 之前写 pendingSeek —— 起播的 effect 会读它，在 loadedmetadata 里 seek。
+   */
+  const applyResumePoint = useCallback((next: PlayInfo) => {
+    const key = playKey(next);
+    const changed = key !== resumeKey.current;
+    resumeKey.current = key;
+    if (!changed) {
+      return;
+    }
+    pendingSeek.current = 0;
+    const point = stateRef.current?.positions?.[key];
+    if (!point || !Number.isFinite(point.time) || point.time < 5) {
+      return;
+    }
+    const duration = point.duration > 0 ? point.duration : next.duration;
+    // 停在片尾的当成看完，不续播
+    if (duration > 0 && point.time > duration - 10) {
+      return;
+    }
+    pendingSeek.current = point.time;
+    toast.info(`接着上次看：从 ${formatTime(point.time)} 继续`, { id: 'bili-resume' });
+  }, []);
+
   const load = useCallback(
     async (ref: VideoRef, qn: number): Promise<PlayInfo | null> => {
       const seq = ++loadSeq.current;
       // 关键生命周期：先标记切换中并暂停/卸载旧音轨。
       // 否则加载期间 250ms 的 syncAudio 会把刚暂停的旧 audio 重新 play，
       // 等新音轨挂载后旧 audio 已被卸载，却可能作为 detached element 继续出声。
+      // 切走之前先把当前视频看到的位置记下来
+      savePosition('beacon');
       audioSwitching.current = true;
       audioBackupIndex.current = 0;
       audioWavTried.current = false;
@@ -416,6 +492,7 @@ export function Hud({ api, videoHost }: HudProps) {
         if (seq !== loadSeq.current) {
           return null;
         }
+        applyResumePoint(next);
         setInfo(next);
         setSrcUrl(next.url);
         setAudioSrc(next.audioUrl ?? null);
@@ -435,7 +512,7 @@ export function Hud({ api, videoHost }: HudProps) {
         }
       }
     },
-    [api],
+    [api, applyResumePoint, savePosition],
   );
 
   const handleAudioError = useCallback(() => {
@@ -475,6 +552,8 @@ export function Hud({ api, videoHost }: HudProps) {
     if (info && info.quality > 64 && !audioFallbackRef.current) {
       audioFallbackRef.current = true;
       setNotice('音轨播放失败，已切换到 720P');
+      // 同一个视频换清晰度，位置要接着走
+      pendingSeek.current = videoRef.current?.currentTime ?? 0;
       void load({ bvid: info.bvid, page: info.page }, 64);
       return;
     }
@@ -758,14 +837,39 @@ export function Hud({ api, videoHost }: HudProps) {
 
     const seek = pendingSeek.current;
     pendingSeek.current = 0;
-    const onMetadata = () => {
-      if (seek > 0 && Number.isFinite(video.duration)) {
-        video.currentTime = Math.min(seek, Math.max(0, video.duration - 0.5));
+    let seekCancelled = false;
+    let seekRetry = 0;
+    /**
+     * 跳到指定位置。
+     * 直接在 loadedmetadata 里写 currentTime 在慢网/可 seek 区间还没到时会被丢掉
+     * （Chrome 会把它夹回 0），所以这里按 currentTime 是否真的变了重试几次，
+     * 这也是“续播点/切集后位置没跳过去”的兜底。
+     */
+    const applySeek = () => {
+      if (seekCancelled || !video.isConnected) {
+        return;
+      }
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const target = duration > 0 ? Math.min(seek, Math.max(0, duration - 0.5)) : seek;
+      try {
+        video.currentTime = target;
+      } catch {
+        // 还不能 seek，等下一次重试
+      }
+      if (Math.abs(video.currentTime - target) > 0.5 && seekRetry < 10) {
+        seekRetry += 1;
+        window.setTimeout(applySeek, 350);
       }
     };
 
+    const onMetadata = () => applySeek();
+
     if (seek > 0) {
-      video.addEventListener('loadedmetadata', onMetadata, { once: true });
+      if (video.readyState >= 1) {
+        applySeek();
+      } else {
+        video.addEventListener('loadedmetadata', onMetadata, { once: true });
+      }
     }
 
     if ((liveMode || settingsRef.current.autoplay) && visibleRef.current) {
@@ -777,7 +881,10 @@ export function Hud({ api, videoHost }: HudProps) {
       });
     }
 
-    return () => video.removeEventListener('loadedmetadata', onMetadata);
+    return () => {
+      seekCancelled = true;
+      video.removeEventListener('loadedmetadata', onMetadata);
+    };
   }, [srcUrl, liveMode, applyMediaSettings, notePlayError]);
 
   // 点播首次加载不自动播放：视频和音轨都准备好了，提示用户点播放。
@@ -1994,6 +2101,78 @@ export function Hud({ api, videoHost }: HudProps) {
     updateSettings({ rate: next });
   }, [liveMode, updateSettings]);
 
+  /** 快进/快退：键盘快捷键和进度条两侧的按钮共用 */
+  const seekBy = useCallback((delta: number) => {
+    const video = videoRef.current;
+    const info = infoRef.current;
+    if (!video || !info || liveModeRef.current) {
+      return;
+    }
+    const duration =
+      Number.isFinite(video.duration) && video.duration > 0 ? video.duration : info.duration || 0;
+    const upper = duration > 0 ? Math.max(0, duration - 0.3) : Number.POSITIVE_INFINITY;
+    const target = Math.min(Math.max(video.currentTime + delta, 0), upper);
+    if (!Number.isFinite(target)) {
+      return;
+    }
+    try {
+      video.currentTime = target;
+    } catch {
+      return;
+    }
+    setCurrentTime(target);
+    toast.info(`${delta > 0 ? '快进' : '快退'} 15 秒 · ${formatTime(target)}`, { id: 'bili-seek' });
+  }, []);
+
+  /**
+   * ⌘/Ctrl + Shift + . 快进 15s，⌘/Ctrl + Shift + , 快退 15s。
+   * 用 window 的捕获阶段监听：一定早于 VS Code 的 keydown（document 冒泡），
+   * 按下后 preventDefault，编辑器里也不会插入 ">" / "<"。
+   * 用 event.code 判断，避免 Shift 改变 e.key（"," 会变成 "<"）和键盘布局差异。
+   */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!visibleRef.current || event.altKey) {
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey) {
+        return;
+      }
+      let delta = 0;
+      if (event.code === 'Period' || event.key === '.') {
+        delta = SEEK_STEP_SECONDS;
+      } else if (event.code === 'Comma' || event.key === ',') {
+        delta = -SEEK_STEP_SECONDS;
+      }
+      if (delta === 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      seekBy(delta);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [seekBy]);
+
+  // 关窗口 / 切到后台：普通 fetch 会被取消，用 sendBeacon 补一份续播点
+  useEffect(() => {
+    const flush = () => savePosition('beacon');
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flush();
+      }
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [savePosition]);
+
   // 展开动画期间先别挂 Tooltip，否则鼠标扫过音量按钮会提前弹出来
   const canHoverVolume = pillWide && !open && !pillExpanding;
   const volumeTrigger = (
@@ -2042,6 +2221,8 @@ export function Hud({ api, videoHost }: HudProps) {
     const next = info.backupUrls[backupIndex.current];
     if (next) {
       backupIndex.current += 1;
+      // 换备用线路后从当前位置接着放，不要从头开始
+      pendingSeek.current = videoRef.current?.currentTime ?? 0;
       setSrcUrl(next);
       return;
     }
@@ -2467,6 +2648,7 @@ export function Hud({ api, videoHost }: HudProps) {
             }
             if (!event.currentTarget.paused) {
               syncAudio();
+              savePosition('auto');
             }
           }}
           onPlay={() => {
@@ -2485,6 +2667,7 @@ export function Hud({ api, videoHost }: HudProps) {
           onPause={(event) => {
             setPlaying(false);
             setAudioBlocked(false);
+            savePosition('force');
             // 现在卡顿不会再 pause video（只停音轨），所以 pause 一律是用户/系统暂停：
             // 必须把 buffering 收掉，否则 spinner 会一直卡在暂停态。
             bufferingRef.current = false;
@@ -2503,6 +2686,7 @@ export function Hud({ api, videoHost }: HudProps) {
           onSeeked={() => {
             tryResume();
             syncAudio();
+            savePosition('force');
           }}
           onWaiting={handleWaiting}
           onStalled={handleWaiting}
@@ -2512,6 +2696,8 @@ export function Hud({ api, videoHost }: HudProps) {
             bufferingRef.current = false;
             setBuffering(false);
             audioRef.current?.pause();
+            // 片尾算看完：savePosition 会把时间记成 0，下次从头播
+            savePosition('force');
           }}
           onError={handleVideoError}
         />
@@ -2658,6 +2844,15 @@ export function Hud({ api, videoHost }: HudProps) {
                     </>
                   ) : (
                     <>
+                      <button
+                        type="button"
+                        className="bili-icon-btn bili-seek-btn"
+                        title="快退 15 秒（⌘/Ctrl+Shift+,）"
+                        aria-label="快退 15 秒"
+                        onClick={() => seekBy(-SEEK_STEP_SECONDS)}
+                      >
+                        <ChevronsLeft width={15} height={15} />
+                      </button>
                       <Slider
                         className="bp-flex-1"
                         min={0}
@@ -2672,6 +2867,15 @@ export function Hud({ api, videoHost }: HudProps) {
                         }}
                         aria-label="播放进度"
                       />
+                      <button
+                        type="button"
+                        className="bili-icon-btn bili-seek-btn"
+                        title="快进 15 秒（⌘/Ctrl+Shift+.）"
+                        aria-label="快进 15 秒"
+                        onClick={() => seekBy(SEEK_STEP_SECONDS)}
+                      >
+                        <ChevronsRight width={15} height={15} />
+                      </button>
                       {info ? (
                         <span className="bp-w-[86px] bp-shrink-0 bp-text-right bp-text-[11px] bp-tabular-nums bili-muted">
                           {formatTime(currentTime)} / {formatTime(duration)}
@@ -3386,6 +3590,14 @@ function SliderRow({ label, value, min, max, step, display, onChange }: SliderRo
       </span>
     </div>
   );
+}
+
+/** 续播点的 key：同一集换清晰度、重开窗口都还是同一条记录 */
+function playKey(info: { bvid?: string; cid?: number } | null): string {
+  if (!info || !info.bvid || !info.cid) {
+    return '';
+  }
+  return `${info.bvid}:${info.cid}`;
 }
 
 /** 倍速显示统一成 0.5x / 1.0x / 1.5x / 2.0x / 4.0x */

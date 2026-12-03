@@ -175,6 +175,18 @@ DASH 的独立音轨最容易出“双音轨”问题：`load()` 开始时先 `p
 - 隐藏皮肤时媒体元素保持挂载、`display:none` 且暂停，避免卸载产生幽灵音频
 - 倍速：`applyMediaSettings()` 把同一个 rate 同时写给 `video` 和 `audio`，`syncAudio` 不再把 audio 强制 1x，而是跟随 `video.playbackRate`；纠偏容忍度按 `rate * 0.3` 放大，避免 4x 反复 seek。直播固定 1x（HLS 加速只会追帧后卡住）
 
+## 11.1 续播点（看到哪儿了）
+
+- 存哪：扩展宿主的 `globalState`（`state.vscdb` 里扩展那一条），和「上次播放的视频」同一个地方，多窗口共享
+- key 是 `bvid:cid`（一集一条），value 是 `{ time, duration, updatedAt }`
+- 写：HUD 播放中每 5s（`POSITION_SAVE_INTERVAL_MS`）、暂停 / seek 结束 / 切视频各一次，关窗口用 `navigator.sendBeacon`
+  打到 `/api/state?token=…`（beacon 不能带自定义 header，所以 token 走查询参数）
+- 读：HUD 在 `load()` 拿到 playinfo 后按 key 查一次，写进 `pendingSeek`；起播 effect 在 `loadedmetadata` 里 seek，
+  并且按「currentTime 是否真的变了」重试（Chrome 在可 seek 区间没到时会把 seek 夹回 0）
+- 只在 key 变化时跳：切清晰度 / 音轨回退 / 换 CDN 保持当前位置
+- 纯函数在 `src/shared/resume.ts`（校验、合并、TTL 60 天、最多 100 条、`time=0` 表示看完即删除），
+  `pnpm test:resume` 有 16 条断言覆盖脏数据/过期/裁剪
+
 ## 12. 视频范围与 HUD 定位
 
 视频层不是全窗口，而是跟随 `.monaco-workbench .part.editor > .content` 的 `getBoundingClientRect()`，通过 `left/top/width/height` 固定定位；`ResizeObserver` + 每秒兜底测量处理侧边栏、终端、聊天栏、窗口缩放。HUD 宿主 `#bili-skin-hud` 的 `right/bottom` 也按编辑区计算，贴在编辑区右下角。侧边栏/面板/状态栏恢复主题不透明背景，自然遮挡视频。

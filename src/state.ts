@@ -2,11 +2,14 @@ import * as vscode from 'vscode';
 import type { BiliAuth } from './bilibili/auth';
 import { parseVideoInput } from './bilibili/parse';
 import { getSkinSettings, updateSkinSettings } from './config';
-import type { SkinState, StatePatch, VideoRef } from './shared/types';
+import { mergeResumePoints, normalizeResumePatch, sanitizeStoredPoints } from './shared/resume';
+import type { ResumePoint, SkinState, StatePatch, VideoRef } from './shared/types';
 
 export const ENABLED_KEY = 'bilibiliPlayer.enabledIntent';
 const VIDEO_KEY = 'bilibiliPlayer.video';
 const OPEN_LOGIN_KEY = 'bilibiliPlayer.openLogin';
+/** 续播点：key = `${bvid}:${cid}`，条数和过期时间见 shared/resume */
+const POSITIONS_KEY = 'bilibiliPlayer.positions';
 /** 旧版本把显示状态存在 globalState 里，多窗口会一起显示/一起出声，升上来后清掉 */
 const LEGACY_VISIBLE_KEY = 'bilibiliPlayer.visible';
 
@@ -49,6 +52,7 @@ export class ExtensionState {
       loggedIn: this.auth.loggedIn,
       user: this.auth.user,
       authRevision: this.auth.authRevision,
+      positions: this.readPositions(),
     };
   }
 
@@ -65,8 +69,30 @@ export class ExtensionState {
     if (patch.settings) {
       await updateSkinSettings(patch.settings);
     }
+    if (patch.positions) {
+      await this.mergePositions(patch.positions);
+    }
 
     return this.snapshot(false);
+  }
+
+  /** 读出续播点：丢掉过期和非法记录，但不写盘（交给合并时统一裁剪） */
+  private readPositions(): Record<string, ResumePoint> {
+    const stored = this.context.globalState.get<Record<string, ResumePoint>>(POSITIONS_KEY);
+    if (!stored || typeof stored !== 'object') {
+      return {};
+    }
+    return sanitizeStoredPoints(stored);
+  }
+
+  /**
+   * 合并 HUD 上报的续播点。
+   * HUD 每几秒就写一次，这里只改动一条，但要把整张表写回 globalState，
+   * 所以顺手按 updatedAt 裁掉最旧的，避免表无限增长。
+   */
+  private async mergePositions(incoming: Record<string, ResumePoint>): Promise<void> {
+    const merged = mergeResumePoints(this.readPositions(), normalizeResumePatch(incoming));
+    await this.context.globalState.update(POSITIONS_KEY, merged);
   }
 
   private fallbackVideo(): VideoRef | null {
